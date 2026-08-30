@@ -1,0 +1,19 @@
+# --- Task 1: setup ---
+python-dotenv==1.0.1
+
+# --- Task 2/3: ETL + DB ---
+pandas==2.2.2
+pyarrow==16.1.0
+SQLAlchemy==2.0.30
+psycopg2-binary==2.9.9
+
+# --- Task 3: orchestration (Prefect — lightweight, pure-Python, easiest local setup) ---
+prefect==3.8.4
+requests==2.32.3
+
+# --- Task 4: logging ---
+structlog==24.1.0
+
+# --- Task 5: dashboard ---
+streamlit==1.36.0
+plotly==5.22.0

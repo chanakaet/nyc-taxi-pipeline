@@ -1,0 +1,13 @@
+# Auto-provisions the dashboard JSON in ../dashboards/ on Grafana startup.
+apiVersion: 1
+
+providers:
+  - name: "taxi-streaming"
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

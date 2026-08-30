@@ -1,0 +1,27 @@
+# Assignment 1 — Batch ETL infrastructure
+# Postgres runs on the official Debian-based image; the ETL/venv side of the
+# stack targets Ubuntu/Linux bash per the assessment's "Environment & Scripting"
+# requirement (setup.sh below works on Ubuntu, WSL2, or macOS for local dev).
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: taxi_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-taxi_dw}
+      POSTGRES_USER: ${POSTGRES_USER:-taxi_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taxi_pass}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-taxi_admin} -d $${POSTGRES_DB:-taxi_dw}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

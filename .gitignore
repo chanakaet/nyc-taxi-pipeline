@@ -1,0 +1,7 @@
+assignment_2/.venv
+assignment_2/.env
+assignment_2/logs/*
+assignment_1/.venv
+assignment_1/.env
+assignment_1/logs/*
+assignment_1/data/*

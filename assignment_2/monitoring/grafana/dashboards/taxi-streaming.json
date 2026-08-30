@@ -1,0 +1,100 @@
+{
+  "title": "NYC Taxi Streaming Pipeline",
+  "uid": "taxi-streaming",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "timezone": "browser",
+  "time": { "from": "now-30m", "to": "now" },
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Kafka cluster health",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "up{job=\"kafka-exporter\"}", "legendFormat": "kafka-exporter reachable" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Broker count",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [ { "expr": "kafka_brokers", "legendFormat": "brokers" } ]
+    },
+    {
+      "id": 3,
+      "title": "Topic partitions (taxi-trips-stream)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "count(kafka_topic_partition_current_offset{topic=\"taxi-trips-stream\"})", "legendFormat": "partitions" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Active in-memory windows (consumer)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [ { "expr": "taxi_consumer_active_windows", "legendFormat": "windows" } ]
+    },
+    {
+      "id": 5,
+      "title": "Pipeline throughput — produced vs consumed (events/sec)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "rate(taxi_producer_events_total[1m])", "legendFormat": "produced/sec" },
+        { "expr": "rate(taxi_consumer_events_total[1m])", "legendFormat": "consumed/sec" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 6,
+      "title": "Consumer lag (messages behind the log head)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "taxi_consumer_lag_messages", "legendFormat": "self-reported lag" },
+        { "expr": "sum(kafka_consumergroup_lag{consumergroup=\"taxi-stream-consumer\"})", "legendFormat": "kafka-exporter lag" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Producer backpressure (queue-full retries/sec)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 12 },
+      "targets": [ { "expr": "rate(taxi_producer_backpressure_retries_total[1m])", "legendFormat": "retries/sec" } ]
+    },
+    {
+      "id": 8,
+      "title": "Out-of-order handling — late events/sec",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 12 },
+      "targets": [
+        { "expr": "rate(taxi_consumer_late_events_merged_total[1m])", "legendFormat": "merged into a flushed window" },
+        { "expr": "rate(taxi_consumer_events_dropped_too_late_total[1m])", "legendFormat": "dropped (too late)" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Errors/sec (producer + consumer)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 12 },
+      "targets": [
+        { "expr": "rate(taxi_producer_errors_total[1m])", "legendFormat": "producer delivery errors" },
+        { "expr": "rate(taxi_consumer_deserialize_errors_total[1m])", "legendFormat": "consumer parse errors" }
+      ]
+    }
+  ]
+}

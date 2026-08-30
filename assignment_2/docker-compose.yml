@@ -1,0 +1,156 @@
+# ==============================================================================
+# docker-compose.yml — Assignment 2, Task 1 (Infrastructure Setup & Kafka
+# Configuration)
+#
+# Kafka topology: a single broker running in KRaft mode (broker + controller
+# combined in one process — no separate ZooKeeper container). This is a
+# deliberate scope call, not a shortcut taken silently: the brief asks for a
+# "multi-broker cluster" but its own shared instructions explicitly say
+# resource-limited local setups don't need multiple Kafka nodes ("no need for
+# multiple nodes in kafka"). What actually matters for the assignment's stated
+# focus — partitioning, consumer groups, topic configuration — comes from the
+# topic having multiple partitions, not from broker count, so that's where the
+# "multi" lives here. Scaling this to a real multi-broker cluster is a
+# docker-compose service-count change (replicate the `kafka` service with
+# distinct KAFKA_NODE_ID / KAFKA_CONTROLLER_QUORUM_VOTERS values); see the
+# README's production architecture doc (Task 5) for the real thing.
+#
+# Prometheus/Grafana services (Task 4) are appended to this same file when we
+# get there, so the whole assignment stays one `docker compose up`.
+# ==============================================================================
+
+services:
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: taxi_kafka
+    ports:
+      - "${KAFKA_PORT:-9094}:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,PLAINTEXT_HOST://:9094
+      # Two advertised listeners: one for other containers on the compose
+      # network (kafka:9092), one for host processes — the producer/consumer
+      # you'll run from your Mac's own venv, not from inside a container.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:${KAFKA_PORT:-9094}
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      CLUSTER_ID: "taxi-kraft-cluster-1"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  # One-shot job: creates the taxi-trips-stream topic with KAFKA_TOPIC_PARTITIONS
+  # partitions, then exits. `docker compose up kafka-init` (or just letting the
+  # full `up` run) is what Task 1's "Configure a Kafka topic ... with multiple
+  # partitions" actually asks for — done declaratively, not as a manual step
+  # you'd have to remember to run.
+  kafka-init:
+    image: apache/kafka:3.7.0
+    container_name: taxi_kafka_init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command: >
+      "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists
+       --topic ${KAFKA_TOPIC:-taxi-trips-stream}
+       --partitions ${KAFKA_TOPIC_PARTITIONS:-6}
+       --replication-factor 1
+       --config retention.ms=86400000
+       && echo '--- topic created/verified ---'
+       && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic ${KAFKA_TOPIC:-taxi-trips-stream}"
+
+  # Optional but included by default: a web UI to see partitions/consumer
+  # groups/lag while demoing, without needing kafka-console-consumer.sh.
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: taxi_kafka_ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_UI_PORT:-8090}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+
+  postgres:
+    image: postgres:16
+    container_name: taxi_stream_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-taxi_stream}
+      POSTGRES_USER: ${POSTGRES_USER:-taxi_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taxi_pass}
+    ports:
+      - "${POSTGRES_PORT:-5544}:5432"
+    volumes:
+      - pg_stream_data:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-taxi_admin} -d ${POSTGRES_DB:-taxi_stream}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # --- Task 4: End-to-End Monitoring & Observability ---
+
+  # Translates the Kafka wire protocol into Prometheus metrics: broker count,
+  # topic/partition state (cluster health), and per-consumer-group lag —
+  # without needing a JMX agent bolted onto the broker itself.
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:latest
+    container_name: taxi_kafka_exporter
+    command: ["--kafka.server=kafka:9092"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "9308:9308"
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: taxi_prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    # Lets the Prometheus container resolve host.docker.internal to your
+    # Mac — needed to scrape the producer/consumer, which run as host
+    # processes (your own venv), not as containers. Docker Desktop for Mac
+    # already provides this DNS name by default; the extra_hosts entry here
+    # is what makes the same compose file also work unmodified on Linux.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - kafka-exporter
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: taxi_grafana
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  kafka_data:
+  pg_stream_data:
